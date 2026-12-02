@@ -42,7 +42,7 @@ async function init() {
     $("sAvg").textContent = s.avg_profit_pct + "%";
     $("sTime").textContent = ago(data.generated_at);
     $("sTime").title = new Date(data.generated_at).toLocaleString();
-    $("foot").textContent = `Sell tax assumed: ${(data.tax*100).toFixed(2)}%. Prices assume you place a buy order 0.1 above the top bid and a sell offer 0.1 below the lowest ask. Investment = one order sized at 10% of hourly trade flow. Estimates, not guarantees.`;
+    $("foot").textContent = `Sell tax assumed: ${(data.tax*100).toFixed(2)}%. Prices assume you place a buy order 0.1 above the top bid and a sell offer 0.1 below the lowest ask. Investment = one order sized at 10% of hourly trade flow. Estimates, not guarantees. Price history collected: ${data.history_hours ?? 0}h of the ${data.min_history_hours ?? 6}h needed for 24h risk checks.`;
   }
   render();
 }
@@ -66,7 +66,7 @@ function render() {
         vol = +$("minVol").value || 0, inv = +$("maxInv").value || Infinity;
   shown = items.filter(i => i.name.toLowerCase().includes(q) && i.profit_pct >= pct && i.volume >= vol && i.investment <= inv && (!$("safeOnly").checked || i.risk !== "high"));
   const hidden = items.filter(i => i.risk === "high").length;
-  $("hint").textContent = $("safeOnly").checked ? `${hidden} high-risk flips hidden (very wide spread, big 24h swings, or a falling price). Untick the box to see them. Price history collected so far: ${data.history_hours ?? 0}h (24h checks need 6h+).` : "";
+  $("hint").textContent = $("safeOnly").checked ? `${hidden} high-risk flips hidden (suspiciously wide spread, big 24h swings, or a falling price). Untick the box to see them.` : "";
   const {key, dir} = sort;
   shown.sort((a,b) => (typeof a[key]==="string" ? a[key].localeCompare(b[key]) : a[key]-b[key]) * dir);
   document.querySelectorAll("#head th").forEach(th => th.classList.toggle("sorted", th.dataset.k===key));

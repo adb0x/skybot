@@ -33,10 +33,7 @@ def history_stats(hist, now_ts, buy):
         volatility=(max(mids) - min(mids)) / statistics.mean(mids),
         change=(mids[-1] - mids[0]) / mids[0] * 100,
         dev=(mids[-1] - statistics.median(mids)) / statistics.median(mids) * 100,
-        med_bid=statistics.median(b for _, b, _ in pts),
-        med_ask=statistics.median(a for _, _, a in pts),
         share=sum(1 for _, b, a in pts if a * (1 - C.TAX) > b) / len(pts),
-        min_ask=min(a for _, _, a in pts),
         worst=(min(a for _, _, a in pts) * (1 - C.TAX) - buy) / buy * 100,
     )
 
@@ -97,16 +94,9 @@ def analyze(products, names, history, now_ts):
         bid, ask = bids[0]["pricePerUnit"], asks[0]["pricePerUnit"]
         if ask <= bid:
             continue
-        if ask / bid > C.MAX_SPREAD_RATIO:
-            continue  # e.g. a 1.2 bid next to a 36k ask: the book is too thin to trust
         buy, sell = bid + C.TICK, ask - C.TICK
         if sell <= buy:
             buy, sell = bid, ask
-        hs = history_stats(history.get(pid, []) + [[now_ts, bid, ask]], now_ts, buy)
-        if hs and C.CONSERVATIVE_PRICING:  # typical 24h prices, not a momentary gap in the book
-            buy, sell = max(buy, hs["med_bid"]), min(sell, hs["med_ask"] - C.TICK)
-        if hs:
-            hs["worst"] = (hs["min_ask"] * (1 - C.TAX) - buy) / buy * 100
         profit = sell * (1 - C.TAX) - buy
         if profit <= 0:
             continue
@@ -117,6 +107,7 @@ def analyze(products, names, history, now_ts):
         flow_h = volume / 168
         size = int(max(1, min(C.MAX_ORDER_SIZE, flow_h * C.ORDER_SHARE)))
         queue = (sum(l["amount"] for l in bids[:3]) + sum(l["amount"] for l in asks[:3])) / 2
+        hs = history_stats(history.get(pid, []) + [[now_ts, bid, ask]], now_ts, buy)
         risk, why = assess_risk((ask - bid) / bid * 100, hs)
         rows.append(dict(
             id=pid, name=names.get(pid) or pretty(pid),
@@ -157,6 +148,7 @@ def analyze(products, names, history, now_ts):
     return rows
 
 def summarize(total, rows):
+    rows = [r for r in rows if r["risk"] != "high"]  # headline stats exclude high-risk items
     return dict(
         total_products=total, ranked_products=len(rows),
         best=({k: rows[0][k] for k in ("id", "name", "profit_pct", "profit", "score")} if rows else None),
