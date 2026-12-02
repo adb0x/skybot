@@ -50,8 +50,9 @@ def main():
             new_hist[pid] = pts[-C.HISTORY_POINTS:]
         DATA.mkdir(parents=True, exist_ok=True)  # one item per line keeps git diffs small
         hp.write_text("{\n" + ",\n".join(json.dumps(k) + ":" + json.dumps(v, separators=(",", ":")) for k, v in new_hist.items()) + "\n}")
+        span = max((v[-1][0] - v[0][0] for v in new_hist.values() if v), default=0) / 3600
         write("latest.json", dict(
-            generated_at=now, api_last_updated=bz["lastUpdated"], tax=C.TAX, weights=C.WEIGHTS,
+            history_hours=round(span, 1), generated_at=now, api_last_updated=bz["lastUpdated"], tax=C.TAX, weights=C.WEIGHTS,
             summary=summarize(len(bz["products"]), rows), items=rows))
         write("status.json", dict(ok=True, last_attempt=now, last_success=now, error=None))
         print(f"OK: {len(bz['products'])} products, {len(rows)} ranked")
