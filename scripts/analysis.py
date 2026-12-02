@@ -16,19 +16,42 @@ def percentile(values, higher_is_better=True):
         out[i] = rank / (n - 1)
     return out if higher_is_better else [1 - v for v in out]
 
-def stability(hist):
-    """1 = steady spread, 0 = erratic. Neutral 0.5 when history is too short."""
-    pts = [(b, a) for _, b, a in hist if b > 0]
-    if len(pts) < C.MIN_HISTORY_FOR_STABILITY:
-        return 0.5, False
-    spreads = [(a - b) / b for b, a in pts]
-    mean = statistics.mean(spreads)
-    if mean <= 0:
-        return 0.0, True
-    cv = statistics.pstdev(spreads) / mean
-    return max(0.0, 1 - min(cv, 1.0)), True
+def history_stats(hist, now_ts, buy):
+    """24h risk stats from stored snapshots [ts, bid, ask]. None if there is not enough history."""
+    pts = [p for p in hist if p[0] >= now_ts - 86400 and p[1] > 0 and p[2] > 0]
+    if len(pts) < 4 or (pts[-1][0] - pts[0][0]) / 3600 < C.MIN_HISTORY_HOURS:
+        return None
+    mids = [(b + a) / 2 for _, b, a in pts]
+    return dict(
+        hours=(pts[-1][0] - pts[0][0]) / 3600,
+        volatility=(max(mids) - min(mids)) / statistics.mean(mids),
+        change=(mids[-1] - mids[0]) / mids[0] * 100,
+        share=sum(1 for _, b, a in pts if a * (1 - C.TAX) > b) / len(pts),
+        worst=(min(a for _, _, a in pts) * (1 - C.TAX) - buy) / buy * 100,
+    )
 
-def analyze(products, names, history):
+def stability_score(h):
+    return 0.5 if h is None else 0.5 * h["share"] + 0.5 * (1 - min(h["volatility"] / C.VOLATILITY_CAP, 1))
+
+def downside_score(h):
+    if h is None:
+        return 0.5
+    worst = 1.0 if h["worst"] >= 0 else max(0.0, 1 + h["worst"] / C.DOWNSIDE_CAP_PCT)
+    trend = max(0.0, 1 + min(h["change"], 0) / C.TREND_CAP_PCT)  # a falling price means inventory loses value
+    return 0.5 * worst + 0.5 * trend
+
+def track_candidates(products, n):
+    """The n most-traded products (profitable or not) whose price history we store."""
+    out = []
+    for pid, p in products.items():
+        bids, asks, qs = p.get("sell_summary") or [], p.get("buy_summary") or [], p.get("quick_status") or {}
+        vol = min(qs.get("buyMovingWeek", 0), qs.get("sellMovingWeek", 0))
+        if bids and asks and vol >= C.MIN_WEEKLY_VOLUME:
+            out.append((vol, pid, bids[0]["pricePerUnit"], asks[0]["pricePerUnit"]))
+    out.sort(reverse=True)
+    return [(pid, b, a) for _, pid, b, a in out[:n]]
+
+def analyze(products, names, history, now_ts):
     rows = []
     for pid, p in products.items():
         # The API names summaries from the maker's side: sell_summary = open BUY orders (bids),
@@ -53,7 +76,7 @@ def analyze(products, names, history):
         flow_h = volume / 168
         size = int(max(1, min(C.MAX_ORDER_SIZE, flow_h * C.ORDER_SHARE)))
         queue = (sum(l["amount"] for l in bids[:3]) + sum(l["amount"] for l in asks[:3])) / 2
-        stab, has_hist = stability(history.get(pid, []))
+        hs = history_stats(history.get(pid, []) + [[now_ts, bid, ask]], now_ts, buy)
         rows.append(dict(
             id=pid, name=names.get(pid) or pretty(pid),
             buy_price=round(buy, 2), sell_price=round(sell, 2),
@@ -64,7 +87,13 @@ def analyze(products, names, history):
             investment=round(size * buy), est_profit_per_cycle=round(size * profit),
             queue_hours=round(queue / max(flow_h, 1), 2),
             buy_orders=sum(l["orders"] for l in bids[:3]), sell_orders=sum(l["orders"] for l in asks[:3]),
-            stability=round(stab, 2), has_history=has_hist,
+            has_history=hs is not None, hist_hours=round(hs["hours"], 1) if hs else 0,
+            change_24h=round(hs["change"], 1) if hs else None,
+            volatility_24h=round(hs["volatility"] * 100, 1) if hs else None,
+            profitable_share=round(hs["share"] * 100) if hs else None,
+            worst_case_pct=round(hs["worst"], 1) if hs else None,
+            safe=bool(hs and hs["share"] >= C.MIN_PROFITABLE_SHARE and hs["worst"] >= -C.MAX_DOWNSIDE_PCT and hs["change"] >= -C.MAX_TREND_DROP_PCT),
+            _hs=hs,
         ))
     comps = {
         "profit_pct": percentile([r["profit_pct"] for r in rows]),
@@ -72,7 +101,8 @@ def analyze(products, names, history):
         "volume": percentile([r["volume"] for r in rows]),
         "liquidity": percentile([r["flow_per_hour"] * r["sell_price"] for r in rows]),
         "competition": percentile([r["queue_hours"] for r in rows], False),
-        "stability": [r["stability"] for r in rows],
+        "stability": [stability_score(r["_hs"]) for r in rows],
+        "downside": [downside_score(r["_hs"]) for r in rows],
         "capital": percentile([r["investment"] for r in rows], False),
     }
     total_w = sum(C.WEIGHTS.values())
@@ -81,6 +111,7 @@ def analyze(products, names, history):
     rows.sort(key=lambda r: r["score"], reverse=True)
     for n, r in enumerate(rows, 1):
         r["rank"] = n
+        del r["_hs"]
     return rows
 
 def summarize(total, rows):

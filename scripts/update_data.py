@@ -4,7 +4,7 @@ import json, os, sys, time, urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 import config as C
-from analysis import analyze, summarize
+from analysis import analyze, summarize, track_candidates
 
 DATA = Path(__file__).resolve().parent.parent / "docs" / "data"
 BAZAAR = "https://api.hypixel.net/v2/skyblock/bazaar"
@@ -39,16 +39,17 @@ def main():
             names = {}  # display-name lookup is optional
         hp = DATA / "history.json"
         history = json.loads(hp.read_text()) if hp.exists() else {}
-        rows = analyze(bz["products"], names, history)
-
         ts = int(bz["lastUpdated"] / 1000)
+        rows = analyze(bz["products"], names, history, ts)
+
         new_hist = {}
-        for r in rows[:C.HISTORY_TOP_N]:
-            pts = history.get(r["id"], [])
-            if not pts or pts[-1][0] != ts:
-                pts = pts + [[ts, r["bid"], r["ask"]]]
-            new_hist[r["id"]] = pts[-C.HISTORY_POINTS:]
-        write("history.json", new_hist)
+        for pid, bid, ask in track_candidates(bz["products"], C.HISTORY_TOP_N):
+            pts = [p for p in history.get(pid, []) if p[0] >= ts - 86400]
+            if not pts or ts - pts[-1][0] >= C.HISTORY_INTERVAL_S:
+                pts.append([ts, bid, ask])
+            new_hist[pid] = pts[-C.HISTORY_POINTS:]
+        DATA.mkdir(parents=True, exist_ok=True)  # one item per line keeps git diffs small
+        hp.write_text("{\n" + ",\n".join(json.dumps(k) + ":" + json.dumps(v, separators=(",", ":")) for k, v in new_hist.items()) + "\n}")
         write("latest.json", dict(
             generated_at=now, api_last_updated=bz["lastUpdated"], tax=C.TAX, weights=C.WEIGHTS,
             summary=summarize(len(bz["products"]), rows), items=rows))
