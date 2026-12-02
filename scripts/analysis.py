@@ -103,8 +103,9 @@ def analyze(products, names, history, now_ts):
         if sell <= buy:
             buy, sell = bid, ask
         hs = history_stats(history.get(pid, []) + [[now_ts, bid, ask]], now_ts, buy)
-        if hs:  # price conservatively: typical 24h prices, not a momentary gap in the book
+        if hs and C.CONSERVATIVE_PRICING:  # typical 24h prices, not a momentary gap in the book
             buy, sell = max(buy, hs["med_bid"]), min(sell, hs["med_ask"] - C.TICK)
+        if hs:
             hs["worst"] = (hs["min_ask"] * (1 - C.TAX) - buy) / buy * 100
         profit = sell * (1 - C.TAX) - buy
         if profit <= 0:
@@ -156,7 +157,6 @@ def analyze(products, names, history, now_ts):
     return rows
 
 def summarize(total, rows):
-    rows = [r for r in rows if r["risk"] != "high"]  # headline stats exclude high-risk items
     return dict(
         total_products=total, ranked_products=len(rows),
         best=({k: rows[0][k] for k in ("id", "name", "profit_pct", "profit", "score")} if rows else None),

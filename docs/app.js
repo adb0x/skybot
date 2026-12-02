@@ -66,7 +66,7 @@ function render() {
         vol = +$("minVol").value || 0, inv = +$("maxInv").value || Infinity;
   shown = items.filter(i => i.name.toLowerCase().includes(q) && i.profit_pct >= pct && i.volume >= vol && i.investment <= inv && (!$("safeOnly").checked || i.risk !== "high"));
   const hidden = items.filter(i => i.risk === "high").length;
-  $("hint").textContent = $("safeOnly").checked ? `${hidden} high-risk flips hidden (suspiciously wide spread, big 24h swings, or a falling price). Untick the box to see them. Price history collected so far: ${data.history_hours ?? 0}h (24h checks need 6h+).` : "";
+  $("hint").textContent = $("safeOnly").checked ? `${hidden} high-risk flips hidden (very wide spread, big 24h swings, or a falling price). Untick the box to see them. Price history collected so far: ${data.history_hours ?? 0}h (24h checks need 6h+).` : "";
   const {key, dir} = sort;
   shown.sort((a,b) => (typeof a[key]==="string" ? a[key].localeCompare(b[key]) : a[key]-b[key]) * dir);
   document.querySelectorAll("#head th").forEach(th => th.classList.toggle("sorted", th.dataset.k===key));
