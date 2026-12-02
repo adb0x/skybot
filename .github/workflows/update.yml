@@ -1,0 +1,26 @@
+name: Update Bazaar data
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: bazaar-update
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python scripts/update_data.py
+        env:
+          HYPIXEL_API_KEY: ${{ secrets.HYPIXEL_API_KEY }}
+      - name: Commit data
+        run: |
+          git config user.name "bazaar-bot"
+          git config user.email "bazaar-bot@users.noreply.github.com"
+          git add docs/data
+          git diff --cached --quiet || (git commit -m "data: update" && git pull --rebase -q && git push)
