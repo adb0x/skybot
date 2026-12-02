@@ -12,8 +12,14 @@ def percentile(values, higher_is_better=True):
         return [0.5] * n
     order = sorted(range(n), key=lambda i: values[i])
     out = [0.0] * n
-    for rank, i in enumerate(order):
-        out[i] = rank / (n - 1)
+    pos = 0
+    while pos < n:  # tied values share their average rank
+        end = pos
+        while end + 1 < n and values[order[end + 1]] == values[order[pos]]:
+            end += 1
+        for k in range(pos, end + 1):
+            out[order[k]] = (pos + end) / 2 / (n - 1)
+        pos = end + 1
     return out if higher_is_better else [1 - v for v in out]
 
 def history_stats(hist, now_ts, buy):
@@ -26,9 +32,34 @@ def history_stats(hist, now_ts, buy):
         hours=(pts[-1][0] - pts[0][0]) / 3600,
         volatility=(max(mids) - min(mids)) / statistics.mean(mids),
         change=(mids[-1] - mids[0]) / mids[0] * 100,
+        dev=(mids[-1] - statistics.median(mids)) / statistics.median(mids) * 100,
         share=sum(1 for _, b, a in pts if a * (1 - C.TAX) > b) / len(pts),
         worst=(min(a for _, _, a in pts) * (1 - C.TAX) - buy) / buy * 100,
     )
+
+def assess_risk(spread_pct, h):
+    """Returns (level, reasons). Spread checks work immediately; the rest need 24h history."""
+    why = []
+    if spread_pct > C.MANIPULATION_SPREAD_PCT:
+        why.append(f"{spread_pct:.0f}% spread looks manipulated")
+    if h:
+        if h["volatility"] * 100 > C.HIGH_VOLATILITY_PCT:
+            why.append(f"{h['volatility']*100:.0f}% price swings in 24h")
+        if h["change"] < -C.MAX_TREND_DROP_PCT:
+            why.append(f"price down {-h['change']:.0f}% in 24h")
+        if h["worst"] < -C.MAX_DOWNSIDE_PCT:
+            why.append(f"would lose {-h['worst']:.0f}% selling at the 24h low")
+        if h["share"] < C.MIN_PROFITABLE_SHARE:
+            why.append(f"only profitable {h['share']*100:.0f}% of the time")
+        if abs(h["dev"]) > C.MAX_DEVIATION_PCT:
+            why.append(f"price {h['dev']:+.0f}% from its 24h median")
+    if why:
+        return "high", why
+    if h is None:
+        return "unproven", ["under %dh of history" % C.MIN_HISTORY_HOURS]
+    if h["volatility"] * 100 <= C.LOW_VOLATILITY_PCT and abs(h["dev"]) <= 5:
+        return "low", []
+    return "medium", []
 
 def stability_score(h):
     return 0.5 if h is None else 0.5 * h["share"] + 0.5 * (1 - min(h["volatility"] / C.VOLATILITY_CAP, 1))
@@ -77,6 +108,7 @@ def analyze(products, names, history, now_ts):
         size = int(max(1, min(C.MAX_ORDER_SIZE, flow_h * C.ORDER_SHARE)))
         queue = (sum(l["amount"] for l in bids[:3]) + sum(l["amount"] for l in asks[:3])) / 2
         hs = history_stats(history.get(pid, []) + [[now_ts, bid, ask]], now_ts, buy)
+        risk, why = assess_risk((ask - bid) / bid * 100, hs)
         rows.append(dict(
             id=pid, name=names.get(pid) or pretty(pid),
             buy_price=round(buy, 2), sell_price=round(sell, 2),
@@ -92,11 +124,11 @@ def analyze(products, names, history, now_ts):
             volatility_24h=round(hs["volatility"] * 100, 1) if hs else None,
             profitable_share=round(hs["share"] * 100) if hs else None,
             worst_case_pct=round(hs["worst"], 1) if hs else None,
-            safe=bool(hs and hs["share"] >= C.MIN_PROFITABLE_SHARE and hs["worst"] >= -C.MAX_DOWNSIDE_PCT and hs["change"] >= -C.MAX_TREND_DROP_PCT),
+            spread_pct=round((ask - bid) / bid * 100, 1), risk=risk, risk_reasons=why,
             _hs=hs,
         ))
     comps = {
-        "profit_pct": percentile([r["profit_pct"] for r in rows]),
+        "profit_pct": percentile([min(r["profit_pct"], C.PROFIT_PCT_CAP) for r in rows]),
         "profit_abs": percentile([r["profit"] for r in rows]),
         "volume": percentile([r["volume"] for r in rows]),
         "liquidity": percentile([r["flow_per_hour"] * r["sell_price"] for r in rows]),
@@ -107,7 +139,8 @@ def analyze(products, names, history, now_ts):
     }
     total_w = sum(C.WEIGHTS.values())
     for i, r in enumerate(rows):
-        r["score"] = round(100 * sum(C.WEIGHTS[k] * comps[k][i] for k in C.WEIGHTS) / total_w, 1)
+        base = 100 * sum(C.WEIGHTS[k] * comps[k][i] for k in C.WEIGHTS) / total_w
+        r["score"] = round(base * C.RISK_MULTIPLIER[r["risk"]], 1)
     rows.sort(key=lambda r: r["score"], reverse=True)
     for n, r in enumerate(rows, 1):
         r["rank"] = n
@@ -115,6 +148,7 @@ def analyze(products, names, history, now_ts):
     return rows
 
 def summarize(total, rows):
+    rows = [r for r in rows if r["risk"] != "high"]  # headline stats exclude high-risk items
     return dict(
         total_products=total, ranked_products=len(rows),
         best=({k: rows[0][k] for k in ("id", "name", "profit_pct", "profit", "score")} if rows else None),

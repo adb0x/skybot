@@ -1,7 +1,7 @@
 const STALE_MIN = 30;
 const COLS = [
   ["rank","Rank"],["name","Item"],["buy_price","Buy price"],["sell_price","Sell price"],
-  ["profit","Profit"],["profit_pct","Profit %"],["volume","Volume / wk"],["volatility_24h","24h range"],["investment","Investment"],["score","Score"]];
+  ["profit","Profit"],["profit_pct","Profit %"],["volume","Volume / wk"],["risk","Risk"],["investment","Investment"],["score","Score"]];
 const $ = id => document.getElementById(id);
 let data, items = [], sort = {key:"rank", dir:1}, shown = [];
 
@@ -64,16 +64,16 @@ function setSort(key, dir) {
 function render() {
   const q = $("q").value.trim().toLowerCase(), pct = +$("minPct").value || 0,
         vol = +$("minVol").value || 0, inv = +$("maxInv").value || Infinity;
-  shown = items.filter(i => i.name.toLowerCase().includes(q) && i.profit_pct >= pct && i.volume >= vol && i.investment <= inv && (!$("safeOnly").checked || i.safe));
-  const hidden = items.filter(i => !i.safe).length;
-  $("hint").textContent = $("safeOnly").checked ? `${hidden} flips hidden: under ${6}h of history, or unprofitable too often / too big a drop in the last 24h. Untick the box to see them.` : "";
+  shown = items.filter(i => i.name.toLowerCase().includes(q) && i.profit_pct >= pct && i.volume >= vol && i.investment <= inv && (!$("safeOnly").checked || i.risk !== "high"));
+  const hidden = items.filter(i => i.risk === "high").length;
+  $("hint").textContent = $("safeOnly").checked ? `${hidden} high-risk flips hidden (suspiciously wide spread, big 24h swings, or a falling price). Untick the box to see them.` : "";
   const {key, dir} = sort;
   shown.sort((a,b) => (typeof a[key]==="string" ? a[key].localeCompare(b[key]) : a[key]-b[key]) * dir);
   document.querySelectorAll("#head th").forEach(th => th.classList.toggle("sorted", th.dataset.k===key));
   $("rows").innerHTML = shown.slice(0,300).map((i,n) => `<tr data-n="${n}">
     <td class="num">${i.rank}</td><td>${i.name}</td><td class="num">${fmt(i.buy_price)}</td><td class="num">${fmt(i.sell_price)}</td>
     <td class="num gain">${fmt(i.profit)}</td><td class="num gain">${i.profit_pct.toFixed(1)}%</td>
-    <td class="num">${fmt(i.volume)}</td><td class="num">${i.volatility_24h==null?"–":i.volatility_24h+"%"}</td><td class="num">${fmt(i.investment)}</td><td class="num score">${i.score}</td></tr>`).join("")
+    <td class="num">${fmt(i.volume)}</td><td class="risk-${i.risk}">${i.risk}</td><td class="num">${fmt(i.investment)}</td><td class="num score">${i.score}</td></tr>`).join("")
     || `<tr><td colspan="10" style="text-align:center;color:var(--mute)">No items match these filters.</td></tr>`;
 }
 $("rows").onclick = e => { const tr = e.target.closest("tr[data-n]"); if (tr) detail(shown[tr.dataset.n]); };
@@ -97,6 +97,8 @@ async function detail(i) {
     ["Trade flow per hour", fmt(i.flow_per_hour)],
     ["Queue ahead of you (hours of flow)", i.queue_hours],
     ["Orders at top 3 levels (buy / sell)", `${i.buy_orders} / ${i.sell_orders}`],
+    ["Risk", i.risk + (i.risk_reasons.length ? ": " + i.risk_reasons.join("; ") : "")],
+    ["Market spread (bid to ask)", i.spread_pct + "%"],
     ["24h history", i.has_history ? i.hist_hours+" h of snapshots" : "not enough yet (needs 6 h)"],
     ["Profitable share of last 24h", i.has_history ? i.profitable_share+"%" : "–"],
     ["24h mid-price range / change", i.has_history ? `${i.volatility_24h}% / ${i.change_24h}%` : "–"],
